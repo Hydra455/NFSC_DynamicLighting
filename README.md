@@ -75,3 +75,22 @@
 - Configurable rendering budgets.
 - Customizable timecycle presets.
 - Adjustable vehicle materials, environmental lighting, artificial lights and shadow settings through the INI file.
+
+### NFS Carbon Dynamic Lighting – W2C Compatibility Update
+
+This update introduces compatibility with the **World to Carbon (W2C)** mod, bringing dynamic daylight, timecycles and lighting improvements to the expanded map.
+
+**What's new:**
+
+- Added support for the W2C world map.
+- Added dynamic daytime environment shadows.
+- Vehicles are now affected by environment shadows.
+- Disabled player and traffic headlight projections during daytime.
+- Disabled streetlight and lamppost flares during daytime.
+- Disabled outdoor lamppost dynamic lighting on vehicles during daytime.
+- Preserved vehicle light flares and nighttime lighting.
+- Improved compatibility with W2C shaders and textures.
+- Added automatic detection of the W2C map.
+
+> [!WARNING]
+> Some tunnel light flares remain visible during daytime.
