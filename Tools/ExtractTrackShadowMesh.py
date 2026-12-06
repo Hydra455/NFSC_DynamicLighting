@@ -33,20 +33,20 @@ def caster_name(name):
     n=name.lower()
     if n.startswith(('sky','pan_','rfl_','lit_','neon','sing_')):return False
     if any(w in n for w in ('water','fountainwtr','flare','lightbeam','floodbeam','reflection','roadmark','minivan','trafficcar','airliner','trainSky'.lower(),'grass','billboardglow','trackbarrier','blocking','lightblocker','bulletblocker')):return False
-    if n.startswith(('xbu_','xbs_','xb_','xws_','xwu_','xw_','xlw_','xtu_','sk ytrain_'.replace(' ',''),'stairs','lowstairs','cust_')):return True
+    if n.startswith(('xbu_','xbs_','xb_','xws_','xwu_','xw_','xlw_','xtu_','xt_','sk ytrain_'.replace(' ',''),'stairs','lowstairs','cust_')):return True
     if n.startswith(('xss_','xsu_','xs_')):return True
     # All solid prop families, rather than a list of individual object names.
     if n.startswith(('xou_','xos_','xo_','xol_','xoa_','xba_','cus_','object','unq_','skytrain_')):return True
     return any(w in n for w in ('building','bld','bridge','overpass','wall','roof','tower','stairs','tunnel','monorail',' viaduct'.strip()))
 
 def detail_prop(name):
-    return name.lower().startswith(('xss_','xsu_','xs_','xou_','xos_','xo_','xtu_'))
+    return name.lower().startswith(('xss_','xsu_','xs_','xou_','xos_','xo_','xtu_','xt_'))
 
 def tree_prop(name):
     n=name.lower()
-    return n.startswith('xtu_') or (n.startswith(('xos_','xou_','xo_')) and 'smacktree' in n)
+    return n.startswith(('xtu_','xt_')) or (n.startswith(('xos_','xou_','xo_')) and 'smacktree' in n)
 
-def placements(data,rows=None):
+def placements(data,rows=None,w2c=False):
     seen=set()
     for parts in containers(data,0x80034100):
         c={k:(a,s) for k,a,s in parts}
@@ -59,7 +59,14 @@ def placements(data,rows=None):
             oa,os=c[0x34106]
             if os%4==0:
                 for owner,ordinal in struct.iter_unpack('<HH',data[oa:oa+os]):
-                    if owner<len(rows) and rows[owner][:2]==(section,ordinal):owners[ordinal]=owner
+                    if owner>=len(rows):continue
+                    expected_section,expected_ordinal,_=rows[owner]
+                    if w2c:
+                        # W2C stores zero in the stream-side ordinal field. The
+                        # matching main-track table supplies the real placement ordinal.
+                        if expected_section==section and expected_ordinal<vl//96 and ordinal in (0,expected_ordinal):
+                            owners[expected_ordinal]=owner
+                    elif (expected_section,expected_ordinal)==(section,ordinal):owners[ordinal]=owner
         for i in range(v,v+vl,96):
             # +28 is a per-instance auxiliary index, not the scenery model.
             # +84 is the model table index (identical for repeated instances).
@@ -250,10 +257,11 @@ def simplify(tri,limit):
         if len(reduced)<=limit:return reduced
     return tri
 
-def extract(stream,out,track):
-    rows=override_rows(track)
+def extract(stream,out,track,w2c=False):
+    rows=override_rows(track) if track else []
     with stream.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as data:
-        plants=list(placements(data,rows))
+        if w2c:audit_w2c_owners(data,rows)
+        plants=list(placements(data,rows,w2c))
         wanted={}
         for section,name,keys,*_ in plants:
             for key in keys:
@@ -320,13 +328,33 @@ def extract(stream,out,track):
                 end=start+(1024 if group==0 else 2048);records.append((x,y,z,group,quant[start:end],owners[start:end]))
         out.parent.mkdir(parents=True,exist_ok=True)
         with out.open('wb') as f:
-            f.write(struct.pack('<8sIII',b'NFSCWS15',3,len(records),len(rows)))
-            for section,ordinal,flags in rows:f.write(struct.pack('<HHH',section,ordinal,flags))
+            if rows:
+                f.write(struct.pack('<8sIII',b'NFSCWS15',3,len(records),len(rows)))
+                for section,ordinal,flags in rows:f.write(struct.pack('<HHH',section,ordinal,flags))
+            else:f.write(struct.pack('<8sII',b'NFSCWS15',2,len(records)))
             for x,y,z,group,q,owners in records:
-                f.write(struct.pack('<iifII',x,y,z,len(q),group));f.write(q.tobytes());f.write(owners.tobytes())
+                f.write(struct.pack('<iifII',x,y,z,len(q),group));f.write(q.tobytes())
+                if rows:f.write(owners.tobytes())
         print('owned casters',len(owned),'owned triangles',sum(owned.values()),flush=True)
         print('triangles',sum(len(r[4]) for r in records),'batches',len(records),'bytes',out.stat().st_size,flush=True)
 
+def audit_w2c_owners(data,rows):
+    if not rows:raise ValueError('W2C owner mode requires the matching main L5RA.BUN')
+    seen=set()
+    for parts in containers(data,0x80034100):
+        c={k:(a,s) for k,a,s in parts}
+        if not all(k in c for k in (0x34101,0x34103,0x34106)):continue
+        h,hs=c[0x34101];o,os=c[0x34106];v,vl=span(*c[0x34103])
+        if hs<16 or os%4 or vl%96:raise ValueError('invalid W2C scenery binding chunk')
+        section=struct.unpack_from('<I',data,h+12)[0]
+        for owner,ordinal in struct.iter_unpack('<HH',data[o:o+os]):
+            if owner>=len(rows) or owner in seen:raise ValueError('invalid or duplicate W2C owner ID')
+            rs,ro,_=rows[owner]
+            if rs!=section or ro>=vl//96 or ordinal not in (0,ro):raise ValueError('W2C main-track and streamed scenery tables disagree')
+            seen.add(owner)
+    if len(seen)!=len(rows):raise ValueError('incomplete W2C scenery ownership')
+    print('Verified W2C owner bindings',len(seen),flush=True)
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('stream',type=Path);p.add_argument('output',type=Path);p.add_argument('--track',type=Path,required=True);a=p.parse_args()
-    extract(a.stream,a.output,a.track)
+    p=argparse.ArgumentParser();p.add_argument('stream',type=Path);p.add_argument('output',type=Path);p.add_argument('--track',type=Path,help='Matching L5RA.BUN for destructible ownership; omit for static-only meshes');p.add_argument('--w2c',action='store_true');a=p.parse_args()
+    extract(a.stream,a.output,a.track,a.w2c)

@@ -6,10 +6,11 @@ from pathlib import Path
 import numpy as np
 import ExtractTrackShadowMesh as e
 
-def build(stream, track, output):
+def build(stream, track, output,w2c=False):
     rows=e.override_rows(track)
     with stream.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as data:
-        owners=[p for p in e.placements(data,rows) if p[-1]!=65535]
+        if w2c:e.audit_w2c_owners(data,rows)
+        owners=[p for p in e.placements(data,rows,w2c) if p[-1]!=65535]
         wanted={}
         for _,name,keys,*_ in owners:
             for key in keys:
@@ -41,4 +42,4 @@ def build(stream, track, output):
         print('models',len(meshes),'triangles',sum(len(m) for m in meshes.values()),'owner associations',len(associations),'bytes',output.stat().st_size)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('stream',type=Path);p.add_argument('track',type=Path);p.add_argument('output',type=Path);a=p.parse_args();build(a.stream,a.track,a.output)
+    p=argparse.ArgumentParser();p.add_argument('stream',type=Path);p.add_argument('track',type=Path);p.add_argument('output',type=Path);p.add_argument('--w2c',action='store_true');a=p.parse_args();build(a.stream,a.track,a.output,a.w2c)

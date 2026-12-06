@@ -14,8 +14,12 @@ inline bool installed=false;
 inline bool dynamicInstalled=false;
 inline Query dynamicOriginal=nullptr;
 inline std::atomic<unsigned> headSuppressed{0},headScaled{0};
+inline std::atomic<unsigned> staticCalls{0},dynamicCalls{0};
+inline std::atomic<bool> observeQueries{false};
+inline std::atomic<unsigned> staticTypes[256]{},dynamicTypes[256]{};
 inline void __cdecl QueryDynamic(void* output,void* scratch,const void* light,float x,float y,float z){
     const float weight=NativeFlares::headWeight.load(std::memory_order_relaxed);
+    if(weight<1.f&&light&&observeQueries.load(std::memory_order_relaxed)){++dynamicCalls;++dynamicTypes[static_cast<const BYTE*>(light)[4]];}
     if(weight>=1.f||!output||!scratch||!LampClock::DynamicHeadlight(static_cast<const BYTE*>(light))){
         dynamicOriginal(output,scratch,light,x,y,z);return;
     }
@@ -31,6 +35,7 @@ inline void __cdecl QueryDynamic(void* output,void* scratch,const void* light,fl
 }
 inline void __cdecl QueryStatic(void* output,void* scratch,const void* light,float x,float y,float z){
     const float weight=level.load(std::memory_order_relaxed);
+    if(weight<1.f&&light&&observeQueries.load(std::memory_order_relaxed)){++staticCalls;++staticTypes[static_cast<const BYTE*>(light)[4]];}
     if(weight>=1.f||!output||!scratch||!light||!LampClock::LocalStaticLight(static_cast<const BYTE*>(light)[4])){
         original(output,scratch,light,x,y,z);return;
     }

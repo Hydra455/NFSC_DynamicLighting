@@ -16,12 +16,30 @@ def chunks(data, start, end):
 
 
 def category(name):
+    if name.endswith(('_N', '_R', '_S')) or 'TRACKBARRIER' in name:
+        return 0
+    # W2C's World map also contains Rockport skyline and World-era fixtures.
+    if name.startswith(('PAN_ROCKPORTCITY_', 'PAN_KEMPTON_BLDS_', 'PAN_CANNERYBLDS_', 'PAN_CP_AMUSEMENTBLDS_')):
+        return 6
+    if name.startswith('NH_OBJ_') and 'NEON' in name:
+        return 2
+    if name in ('ARC_WINDOWGLOWA_01_D',):
+        return 1
+    if name in ('ARC_CEILINGLIGHT','ARC_CEILINGLIGHT2','ARC_LIGHTC2PARK_01','ARC_LIGHTC2PARK_01_D',
+                'ARC_STADIUMLIGHTS01_GL','ARC_TUNROOFLIGHT','ARC_TUNYELLOWLIGHTS','OBJ_PARKADELIGHTA_01_D',
+                'OBJ_RTTUNNELLIGHTS_01','OBJ_TUNNEL_LIGHT_A_MM','OBJ_TUNNEL_LIGHT_B_MM','OBJ_TUNNEL_LIGHT_C_MM',
+                'TUN_TUNNELLIGHT','OBJ_LIGHTBULB_01_D','OBJ_CARWASHLIGHT','OBJ_CT_CARWASHLIGHTS',
+                'OBJ_ETHNICSTREETLIGHT','OBJ_STREETLIGHTA_01','OBJ_STREETLIGHT_01','OBJ_METAL_LIGHTFIXTURE_01_D'):
+        return 3
+    if name in ('OBJ_HALLWENSKELETONNEON_01_D','OBJ_CHRISTMASLIGHTS_01_D','OBJ_CHRISTMASLIGHTS_02_D',
+                'OBJ_ROPELIGHT_01_D','OBJ_XMASROPELIGHT_01_D','OBJ_XMASROPELIGHT_02_D','OBJ_XMASSTREETTREELIGHTS_01_D','ORG_XTREETILINGLIGHTS_01'):
+        return 2
+    if name in ('TRS_DAMWATERFALL_01_D','TRS_WATERFALL_02_D','TRS_WATERFALL_03_D','TRS_WATERFALL_04_D','TRT_SANDA_WATER_01_D','ANM_WATERA_'):
+        return 7
     if name.startswith('PAN_OCEANWATER_') and name.endswith('_D'):
         return 7
     if name.startswith('TRS_WATERA_') and (name.endswith('_D') or re.fullmatch(r'TRS_WATERA_ANIM\d{3}', name)):
         return 7
-    if name.endswith(('_N', '_R', '_S')) or 'TRACKBARRIER' in name:
-        return 0
     if name.startswith(('PAN_BLDS_', 'PAN_CASINO_BLDS_', 'PAN_CITY_GRID_', 'PAN_CITY_TOWERS_', 'PAN_COASTLINE_CITYA_', 'PAN_EXOTIC_LANDMARKS_', 'PAN_MUSCLE_BLDS_', 'PAN_SANTEFECITY_', 'PAN_TUNER_BLDS_', 'PAN_HWYGRID_')):
         return 6
     if name.endswith('_D') and name.startswith(('TRN_PAVA_', 'TRN_PAVB_', 'TRN_PAVC_', 'TRN_CDPAVB_', 'TRN_CDCONC_', 'TRN_CONC_', 'TRN_CONCRETEHORIZCUT_', 'TRN_CDCONCHORIZCUT_', 'TRN_PAV_OLDCRACKED_', 'TRS_PAVA_', 'TRS_PAVB_', 'TRS_PAVPARKING_')):

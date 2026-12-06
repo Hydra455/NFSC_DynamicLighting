@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <cstdint>
+#include <cstring>
 #include "BuildingTextures.h"
 
 namespace BuildingLighting {
@@ -11,14 +12,20 @@ inline uint64_t HashBytes(uint64_t hash,const BYTE* data,unsigned count){
     for(unsigned i=0;i<count;++i)hash=(hash^data[i])*1099511628211ull;
     return hash;
 }
-inline unsigned Classify(IDirect3DDevice9* d,unsigned sampler){
+inline bool WorldOverlay(const char* name){
+    return !strcmp(name,"PAN_GLOW_01_D")||!strcmp(name,"PAN_SEARCHLIGHT_01_D")||
+           !strcmp(name,"SFX_HWYSIGNSPOTLIGHTS_01_D")||!strcmp(name,"OBJ_LIGHT_SPOT_01_I");
+}
+inline unsigned Classify(IDirect3DDevice9* d,unsigned sampler,bool* worldOverlay=nullptr){
+    if(worldOverlay)*worldOverlay=false;
     IDirect3DBaseTexture9* base=nullptr;
     if(FAILED(d->GetTexture(sampler,&base))||!base)return 0;
     if(base->GetType()!=D3DRTYPE_TEXTURE){base->Release();return 0;}
     auto* texture=static_cast<IDirect3DTexture9*>(base);
     DWORD mode=0,bytes=sizeof(mode);
     if(SUCCEEDED(texture->GetPrivateData(ClassificationKey,&mode,&bytes))&&bytes==sizeof(mode)){
-        texture->Release();return mode;
+        if(worldOverlay)*worldOverlay=(mode&0x100u)!=0;
+        texture->Release();return mode&0xffu;
     }
     D3DSURFACE_DESC desc{};
     if(FAILED(texture->GetLevelDesc(0,&desc))){texture->Release();return 0;}
@@ -43,12 +50,13 @@ inline unsigned Classify(IDirect3DDevice9* d,unsigned sampler){
                     for(unsigned y=0;y<rows;++y)full=HashBytes(full,data+static_cast<size_t>(y)*lock.Pitch,cols*block);
                     hashed=true;
                 }
-                if(full==item.full){mode=item.mode;++matches;break;}
+                if(full==item.full){mode=item.mode|(WorldOverlay(item.name)?0x100u:0u);++matches;break;}
             }
         }
         texture->UnlockRect(0);
     }
     texture->SetPrivateData(ClassificationKey,&mode,sizeof(mode),0);
-    texture->Release();return mode;
+    if(worldOverlay)*worldOverlay=(mode&0x100u)!=0;
+    texture->Release();return mode&0xffu;
 }
 }

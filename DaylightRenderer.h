@@ -26,8 +26,11 @@
 #include "NativeTimeOption.h"
 #include "NativeWorldClock.h"
 #include "NativeGameFlow.h"
+#include "W2CLoadingGuard.h"
 #include "NativeStreetLighting.h"
 #include "EnvironmentShadows.h"
+#include "W2CLightTextures.h"
+#include "W2CVehicleFill.h"
 
 namespace CarbonLighting {
 enum class Category { World, Car, Sky, Visual };
@@ -37,6 +40,12 @@ using Layout=std::vector<Binding>;
 inline std::wstring iniPath;
 inline std::wstring statusPath;
 inline bool diagnostic=false,installed=false;
+inline bool w2cProfile=false,w2cLightingReady=false,w2cShadowReady=false;
+inline bool w2cInstallNative=true,w2cNativeInstalled=false,w2cPassthrough=false;
+inline float w2cFixtureDay=0.f;
+inline float w2cVehicleFill=1.f;
+inline unsigned w2cVehicleFillDraws=0;
+inline unsigned w2cBypassedDraws=0,w2cReadyTransitions=0;
 inline unsigned creates=0,devices=0,ticks=0,drawCalls=0,matchedDraws=0,updatedRegisters=0,foundResources=0;
 inline float reportedHour=0.f,reportedWeight=0.f;
 inline size_t resourceLayouts=0;
@@ -49,18 +58,27 @@ inline unsigned solarWorldDraws=0,solarVehicleDraws=0,solarCreated=0,solarReject
 inline HRESULT solarResult=0;
 inline unsigned headlightShaderDraws=0,headlightShadersCreated=0,headlightShadersRejected=0;
 inline unsigned bakedDraws=0,bakedRejected=0;
+inline unsigned w2cWorldOverlayDraws=0;
 inline unsigned roadMaterialDraws=0,skylineDraws=0,waterDraws=0;
 inline HRESULT headlightShaderResult=0;
 inline void WriteStatus(){
     if(!diagnostic||statusPath.empty())return;
     FILE* file=nullptr;
     if(_wfopen_s(&file,statusPath.c_str(),L"w")||!file)return;
-    fprintf(file,"NFSC Dynamic Lighting v0.34\nImport installed: %d\nD3D factories: %u\nDevices: %u\nTicks: %u\nResources: %u\nShader layouts: %zu\nDraw calls: %u\nMatched draws: %u\nUpdated registers: %u\nSelected hour: %.2f\nDaylight weight: %.3f\nDay sky shader: %u\nDay sky draws: %u\nHigh sky matches: %u\nLow sky matches: %u\nSky create attempts: %u\nHigh pixel result: %08lX\nLow vertex result: %08lX\nLow pixel result: %08lX\nSky matrix failures: %u\nAssembled sky result: %08lX\nCompiled fallback result: %08lX\nCompiler message: %s\n",int(installed),creates,devices,ticks,foundResources,resourceLayouts,drawCalls,matchedDraws,updatedRegisters,reportedHour,reportedWeight,skyCreated,skyDraws,highSkyMatches,lowSkyMatches,skyCreateAttempts,static_cast<unsigned long>(skyCreateResult),static_cast<unsigned long>(lowVertexResult),static_cast<unsigned long>(lowPixelResult),skyMatrixFailures,static_cast<unsigned long>(skyAssembleResult),static_cast<unsigned long>(skyCompileResult),skyCompilerMessage.c_str());
+    fprintf(file,"NFSC Dynamic Lighting v0.42 W2C Tunnel Flares\nImport installed: %d\nD3D factories: %u\nDevices: %u\nTicks: %u\nResources: %u\nShader layouts: %zu\nDraw calls: %u\nMatched draws: %u\nUpdated registers: %u\nSelected hour: %.2f\nDaylight weight: %.3f\nDay sky shader: %u\nDay sky draws: %u\nHigh sky matches: %u\nLow sky matches: %u\nSky create attempts: %u\nHigh pixel result: %08lX\nLow vertex result: %08lX\nLow pixel result: %08lX\nSky matrix failures: %u\nAssembled sky result: %08lX\nCompiled fallback result: %08lX\nCompiler message: %s\n",int(installed),creates,devices,ticks,foundResources,resourceLayouts,drawCalls,matchedDraws,updatedRegisters,reportedHour,reportedWeight,skyCreated,skyDraws,highSkyMatches,lowSkyMatches,skyCreateAttempts,static_cast<unsigned long>(skyCreateResult),static_cast<unsigned long>(lowVertexResult),static_cast<unsigned long>(lowPixelResult),skyMatrixFailures,static_cast<unsigned long>(skyAssembleResult),static_cast<unsigned long>(skyCompileResult),skyCompilerMessage.c_str());
+    fprintf(file,"Map profile: %s\n",EnvironmentShadows::trackPath.find(L"W2CWorldShadowMesh.bin")!=std::wstring::npos?"W2C":"Stock Palmont");
+    fprintf(file,"Native game state: %u\nW2C lighting ready: %d\nW2C shadows ready: %d\nW2C loading draws bypassed: %u\nW2C gameplay activations: %u\n",NativeGameFlow::CurrentState(),int(w2cLightingReady),int(w2cShadowReady),w2cBypassedDraws,w2cReadyTransitions);
+    fprintf(file,"W2C native hooks requested: %d\nW2C native hooks attempted: %d\nW2C diagnostic passthrough: %d\n",int(w2cInstallNative),int(w2cNativeInstalled),int(w2cPassthrough));
     fprintf(file,"Solar world draws: %u\nSolar vehicle draws: %u\nSolar shaders created: %u\nSolar shaders rejected: %u\nSolar view misses: %u\nSolar shader result: %08lX\n",solarWorldDraws,solarVehicleDraws,solarCreated,solarRejected,solarViewMisses,static_cast<unsigned long>(solarResult));
     fprintf(file,"Native flare sites: %u\nHeadlight flare calls: %u\nWorld flare calls: %u\nHeadlight intensity: %.3f\nWorld flare intensity: %.3f\nHeadlight shader draws: %u\nHeadlight shaders created: %u\nHeadlight shaders rejected: %u\nHeadlight shader result: %08lX\n",
         NativeFlares::installed,NativeFlares::headCalls,NativeFlares::worldCalls,NativeFlares::headWeight.load(),NativeFlares::worldWeight.load(),headlightShaderDraws,headlightShadersCreated,headlightShadersRejected,static_cast<unsigned long>(headlightShaderResult));
     for(unsigned i=0;i<32;++i)if(NativeFlares::types[i])fprintf(file,"World flare type %u: %u (marker %08X)\n",i,NativeFlares::types[i],NativeFlares::typeHashes[i]);
     fprintf(file,"Native headlight switch: %d\nNative headlight override: %d\n",int(NativeFlares::nativeHeadlightsOff!=nullptr),int(NativeFlares::ownsHeadlightsOff));
+    fprintf(file,"W2C lamp texture matches: %u\nW2C atlas matches: %u\nW2C projection texture matches: %u\nW2C lamp masked bindings: %u\nW2C atlas masked bindings: %u\nW2C projection masked bindings: %u\nW2C texture failures: %u\n",W2CLightTextures::matched[1],W2CLightTextures::matched[2],W2CLightTextures::matched[3],W2CLightTextures::draws[1],W2CLightTextures::draws[2],W2CLightTextures::draws[3],W2CLightTextures::failures);
+    fprintf(file,"W2C ARGB projector matches: %u\nW2C DXT1 projector matches: %u\nW2C vehicle harmonic replacements: %u\n",W2CLightTextures::projectionArgb,W2CLightTextures::projectionDxt1,w2cVehicleFillDraws);
+    fprintf(file,"W2C fixture flare texture matches: %u\nW2C fixture flare masked bindings: %u\n",W2CLightTextures::matched[4],W2CLightTextures::draws[4]);
+    fprintf(file,"Day static query calls: %u\nDay dynamic query calls: %u\n",NativeStreetLighting::staticCalls.load(),NativeStreetLighting::dynamicCalls.load());
+    for(unsigned i=0;i<256;++i){auto s=NativeStreetLighting::staticTypes[i].load(),d=NativeStreetLighting::dynamicTypes[i].load();if(s||d)fprintf(file,"Light type %u: static %u dynamic %u\n",i,s,d);}
     fprintf(file,"Rear lighting installed: %d\nRear observations: %u\nRear contributions: %u\n",int(NativeRearLighting::installed),NativeRearLighting::captured,NativeRearLighting::added);
     fprintf(file,"Building texture matches: %u\nBuilding light draws: %u\nBuilding shader rejects: %u\n",BuildingLighting::matches,BuildingLighting::draws,BuildingLighting::rejected);
     fprintf(file,"Baked world draws: %u\nBaked world shader rejects: %u\n",bakedDraws,bakedRejected);
@@ -76,6 +94,7 @@ inline void WriteStatus(){
     fprintf(file,"Primary shadow camera verified: %d\nPrimary shadow camera samples: %u\nNative camera maps: %u\nMatrix camera maps: %u\nNative eye: %.2f %.2f %.2f\nMatrix eye: %.2f %.2f %.2f\nShadow map eye: %.2f %.2f %.2f\n",int(NativeFlares::primaryViewVerified),NativeFlares::primaryEyeSamples,EnvironmentShadows::nativeCameraMaps,EnvironmentShadows::matrixCameraMaps,NativeFlares::primaryViewEye[0],NativeFlares::primaryViewEye[1],NativeFlares::primaryViewEye[2],EnvironmentShadows::lastMatrixEye[0],EnvironmentShadows::lastMatrixEye[1],EnvironmentShadows::lastMatrixEye[2],EnvironmentShadows::lastMapEye[0],EnvironmentShadows::lastMapEye[1],EnvironmentShadows::lastMapEye[2]);
     fprintf(file,"Inline shadow assembler: %s\n",EnvironmentShadows::inlinePixelCompilerMessage.c_str());
     fprintf(file,"Vehicle shadow receivers: %u\nVehicle shadow view samples: %u\nVehicle shadow view rejects: %u\n",EnvironmentShadows::vehicleReceivers,EnvironmentShadows::vehicleViewSamples,EnvironmentShadows::vehicleViewRejected);
+    fprintf(file,"W2C matrix vehicle camera samples: %u\nW2C world overlay draws: %u\n",EnvironmentShadows::matrixVehicleViews,w2cWorldOverlayDraws);
     fprintf(file,"Moving caster captures: %u\nMoving caster replays: %u\nMoving caster rejects: %u\nMoving caster triangles: %u\n",EnvironmentShadows::movingCaptured,EnvironmentShadows::movingReplayed,EnvironmentShadows::movingRejected,EnvironmentShadows::movingTriangles);
     fprintf(file,"Scenery shadow state verified: %d\nScenery override rows matched: %u\nScenery shadows disabled: %u\nScenery state changes: %u\n",int(NativeSceneryShadows::verified),NativeSceneryShadows::matched,NativeSceneryShadows::hidden,NativeSceneryShadows::changes);
     fprintf(file,"Debris shadow list verified: %d\nDebris actors observed: %u\nDebris owners matched: %u\nDebris shadow triangles: %u\n",int(NativeDebrisShadows::verified),NativeDebrisShadows::observed,NativeDebrisShadows::matched,NativeDebrisShadows::triangles);
@@ -152,6 +171,9 @@ inline float Read(const wchar_t* section,const wchar_t* key,float fallback,float
     return end!=buffer&&!*end&&std::isfinite(v)?std::clamp(v,lo,hi):fallback;
 }
 inline void Reload(){
+    NativeStreetLighting::observeQueries.store(w2cProfile&&diagnostic,std::memory_order_relaxed);
+    w2cFixtureDay=Read(L"W2C",L"DayFixtureIntensity",0.f,0.f,1.f);
+    w2cVehicleFill=Read(L"W2C",L"DayVehicleLocalLightRemoval",1.f,0.f,1.f);
     NativeRearLighting::enabled=GetPrivateProfileIntW(L"RearLights",L"Enabled",1,iniPath.c_str())!=0;
     NativeRearLighting::brakeGain=Read(L"RearLights",L"BrakeIntensity",.65f,0.f,1.f);
     NativeRearLighting::reverseGain=Read(L"RearLights",L"ReverseIntensity",.85f,0.f,1.f);
@@ -469,24 +491,36 @@ class DaylightRenderer {
     DaylightMath::Clock gameClock;
     NativeWorldClock::Sampler worldClock;
     bool lastEnabled=true;
+    W2CLoadingGuard::State w2cGuard;
     EnvironmentShadows::Renderer environmentShadows;
+    W2CLightTextures::Filter w2cTextures;
     bool keyDown[2]{};
     template<class Call> HRESULT DrawBuilding(IDirect3DDevice9* d,uint64_t id,Call&& call){
         using namespace CarbonLighting;
         if(!settings.enabled||(!settings.buildingLights&&!settings.roadLighting&&!settings.skylineLighting&&!settings.waterLighting))return call();
         const bool nativeWater=id==BuildingShader::NativeWater&&settings.waterLighting&&weight>0.f;
         const auto entry=buildingSamplers.find(id);
-        if(!nativeWater&&entry==buildingSamplers.end())return call();
+        bool worldOverlayFallback=false;
         unsigned sampler=0,mode=0;
+        if(!nativeWater&&entry==buildingSamplers.end()){
+            if(!w2cProfile||!settings.buildingLights||weight<=0.f)return call();
+            DWORD blend=0,depth=1;
+            if(FAILED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!blend||FAILED(d->GetRenderState(D3DRS_ZWRITEENABLE,&depth))||depth)return call();
+            bool worldOverlay=false;
+            mode=BuildingLighting::Classify(d,0,&worldOverlay);
+            if(mode!=4||!worldOverlay)return call();
+            worldOverlayFallback=true;
+        }
         if(nativeWater)mode=7;
-        else for(;sampler<16;++sampler)if(entry->second&(1u<<sampler)){
+        else if(!worldOverlayFallback)for(;sampler<16;++sampler)if(entry->second&(1u<<sampler)){
             mode=BuildingLighting::Classify(d,sampler);
             if((mode>=1&&mode<=4&&settings.buildingLights)||(mode==5&&settings.roadLighting&&weight>0.f)||(mode==6&&settings.skylineLighting&&weight>0.f)||(mode==7&&settings.waterLighting&&weight>0.f))break;
             mode=0;
         }
         if(!mode)return call();
         const unsigned style=nativeWater?3u:mode==7?2u:mode==6?1u:0u;
-        const float strength=mode>=5?1.f:BuildingShader::Strength(weight,settings.buildingNight[mode-1],settings.buildingDay[mode-1]);
+        const float dayStrength=w2cProfile&&mode==3?w2cFixtureDay:mode<5?settings.buildingDay[mode-1]:1.f;
+        const float strength=mode>=5?1.f:BuildingShader::Strength(weight,settings.buildingNight[mode-1],dayStrength);
         if(mode<5&&std::abs(strength-1.f)<.0001f)return call();
         IDirect3DPixelShader9* source=nullptr;
         if(FAILED(d->GetPixelShader(&source))||!source)return call();
@@ -526,6 +560,7 @@ class DaylightRenderer {
         source->Release();
         if(ok&&SUCCEEDED(result)){
             ++BuildingLighting::draws;
+            if(worldOverlayFallback)++w2cWorldOverlayDraws;
             if(mode==5)++roadMaterialDraws;
             if(mode==6)++skylineDraws;
             if(mode==7)++waterDraws;
@@ -565,10 +600,17 @@ class DaylightRenderer {
         const auto& w=transition.current;
         weight=std::clamp(1.f-w[0],0.f,1.f);
         const auto& s=CarbonLighting::settings;
+        if(CarbonLighting::w2cProfile&&!CarbonLighting::w2cLightingReady){
+            weight=0.f;NativeFlares::headWeight.store(1.f);NativeFlares::worldWeight.store(1.f);
+            NativeStreetLighting::level.store(1.f);NativeFlares::UpdateNativeHeadlights(1.f);NativeSunShadows::Update(nullptr,0.f);return;
+        }
         NativeFlares::headWeight.store(s.clockHeadlights?LampClock::Intensity(weight,s.dayHeadlights):1.f,std::memory_order_relaxed);
         NativeFlares::worldWeight.store(s.clockStreetlights?LampClock::Intensity(weight,s.dayStreetlights):1.f,std::memory_order_relaxed);
         NativeStreetLighting::level.store(s.clockStreetlights&&s.clockStaticLights?LampClock::Intensity(weight,s.dayStreetlights):1.f,std::memory_order_relaxed);
         NativeFlares::worldMask.store(s.worldFlareMask,std::memory_order_relaxed);
+        // W2C may not supply the alternate off-state headlamp texture. Keep
+        // the native material selection intact and clock emission separately.
+        if(CarbonLighting::w2cProfile)NativeFlares::UpdateNativeHeadlights(1.f);
         // Keep native headlight material selection intact; only light emissions are clocked.
         if(weight<=0.f){NativeSunShadows::Update(nullptr,0.f);return;}
         auto blend=[&](auto field){
@@ -872,6 +914,7 @@ public:
         CarbonLighting::liveHour=static_cast<float>(gameClock.hour);lastEnabled=s.enabled;
         transition.Reset(DaylightMath::ProfileWeights(s.enabled?CarbonLighting::liveHour:0.f));RefreshProfile();++CarbonLighting::devices;CarbonLighting::WriteStatus();}
     void ResetSky(){
+        w2cTextures.Reset();
         environmentShadows.Reset();
         for(auto& p:bakedPrograms){p.source->Release();if(p.replacement)p.replacement->Release();}
         bakedPrograms.clear();
@@ -889,10 +932,22 @@ public:
         daySky=nullptr;checkedSky=nullptr;checkedSkySupported=false;skyAttempted=false;skyOverlay=false;
     }
     void OnTarget(IDirect3DSurface9* target){if(target!=targetIdentity){targetIdentity=target;viewReady=false;worldViewAttempted=false;lastCarChecked=false;}}
+    void OnTexture(DWORD stage,IDirect3DBaseTexture9* texture){if(CarbonLighting::w2cProfile&&CarbonLighting::w2cLightingReady)w2cTextures.Observe(stage,texture);}
     void OnPresent(){NativeFlares::Present();NativeRearLighting::Present();environmentShadows.Present();viewReady=false;worldViewAttempted=false;lastCarChecked=false;}
-    ~DaylightRenderer(){NativeFlares::headWeight.store(1.f);NativeStreetLighting::level.store(1.f);NativeSunShadows::Update(nullptr,0.f);ResetSky();for(auto& item:cache)item.first->Release();}
+    ~DaylightRenderer(){NativeFlares::headWeight.store(1.f);NativeFlares::UpdateNativeHeadlights(1.f);NativeStreetLighting::level.store(1.f);NativeSunShadows::Update(nullptr,0.f);ResetSky();for(auto& item:cache)item.first->Release();}
     void Tick(){
         ULONGLONG now=GetTickCount64();
+        if(CarbonLighting::w2cProfile){
+            w2cGuard.Update(NativeGameFlow::Gameplay(),now);
+            if(CarbonLighting::w2cShadowReady&&!w2cGuard.shadows)environmentShadows.UnloadTrack();
+            if(w2cGuard.lighting&&!CarbonLighting::w2cLightingReady)++CarbonLighting::w2cReadyTransitions;
+            CarbonLighting::w2cLightingReady=w2cGuard.lighting;CarbonLighting::w2cShadowReady=w2cGuard.shadows;
+            if(w2cGuard.lighting&&CarbonLighting::w2cInstallNative&&!CarbonLighting::w2cNativeInstalled){
+                CarbonLighting::w2cNativeInstalled=true;
+                NativeFlares::Install();NativeSunShadows::Install();NativeStreetLighting::Install();NativeProjectedHeadlights::Install();
+            }
+            NativeRearLighting::runtimeAllowed=CarbonLighting::w2cLightingReady;
+        }
         if(!lastRead||now-lastRead>=500){CarbonLighting::Reload();lastRead=now;}
         const float dt=last?std::min(.1f,float(now-last)*.001f):0.f;last=now;
         const auto& s=CarbonLighting::settings;
@@ -912,6 +967,7 @@ public:
     template<class Call> HRESULT DrawWorldPrimitive(IDirect3DDevice9* d,D3DPRIMITIVETYPE type,UINT count,Call&& original,const EnvironmentShadows::IndexedDraw* indexed=nullptr){
         auto shaded=[&](auto&& draw){return Draw(d,draw);};
         const auto& options=CarbonLighting::settings.environment;
+        if(CarbonLighting::w2cProfile&&(!CarbonLighting::w2cShadowReady||!NativeGameFlow::Gameplay()))return shaded(original);
         if(!options.enabled||weight<=0.f)return shaded(original);
         IDirect3DVertexShader9* vs=nullptr;
         if(FAILED(d->GetVertexShader(&vs))||!vs)return shaded(original);
@@ -937,8 +993,12 @@ public:
     }
     template<class Call> HRESULT Draw(IDirect3DDevice9* d,Call&& call){
         ++CarbonLighting::drawCalls;
+        if(CarbonLighting::w2cProfile&&(!CarbonLighting::w2cLightingReady||!NativeGameFlow::Gameplay())){++CarbonLighting::w2cBypassedDraws;return call();}
         if(CarbonLighting::known.empty())return call();
         using namespace CarbonLighting;
+        W2CLightTextures::Filter::Scope lightMask(w2cTextures,d,
+            w2cProfile&&settings.enabled&&NativeFlares::worldWeight.load()<=0.001f,
+            w2cProfile&&settings.enabled&&NativeFlares::headWeight.load()<=0.001f);
         if(weight<=0.f){
             if(!settings.enabled||!settings.buildingLights||buildingSamplers.empty())return call();
             IDirect3DPixelShader9* ps=nullptr;
@@ -951,12 +1011,23 @@ public:
         struct Saved {bool vertex;UINT reg;float original[4];};
         Saved saved[16]{};size_t used=0;
         const bool gameplay=NativeGameFlow::Gameplay();
+        float savedHarmonics[40]{};
+        bool harmonicOverride=false;
         auto apply=[&](const Layout* layout,bool vertex){
             if(!layout)return;
             for(const auto& b:*layout){
                 if(b.category==Category::Visual&&!settings.visual)continue;
                 if(b.category==Category::Car&&b.field==Field::Fog)continue;
                 if(b.field==Field::HarmonicAmbient&&(!gameplay||!settings.vehicleLighting||settings.gameAmbientFloor<=0.f))continue;
+                if(b.field==Field::HarmonicAmbient&&vertex&&w2cProfile&&w2cVehicleFill>0.f&&NativeFlares::worldWeight.load()<1.f){
+                    const float amount=w2cVehicleFill*(1.f-NativeFlares::worldWeight.load());
+                    if(!harmonicOverride&&SUCCEEDED(d->GetVertexShaderConstantF(0,savedHarmonics,10))){
+                        float next[40];memcpy(next,savedHarmonics,sizeof(next));
+                        if(W2CVehicleFill::Blend(next,settings.gameAmbientFloor,amount)&&SUCCEEDED(d->SetVertexShaderConstantF(0,next,10))){
+                            harmonicOverride=true;++w2cVehicleFillDraws;continue;
+                        }
+                    }
+                }
                 if(b.category==Category::Car&&(b.field==Field::DiffuseMin||b.field==Field::DiffuseRange)&&!settings.vehicleLighting)continue;
                 if((b.field==Field::EnvMin||b.field==Field::EnvRange)&&!settings.reflections)continue;
                 if((b.field==Field::SpecMin||b.field==Field::SpecRange||b.field==Field::SpecPower)&&!settings.vehicleSpecular)continue;
@@ -1014,6 +1085,7 @@ public:
         auto drawWorld=[&](){auto baked=[&](){return DrawBaked(d,vertexId,call);};auto draw=[&](){return vs?DrawSolar(d,vs,vertexId,baked):baked();};return DrawBuilding(d,pixelId,draw);};
         HRESULT result=high?DrawSky(d,ps,call):low?DrawLowSky(d,vs,ps,call):ps?DrawHeadlight(d,ps,pixelId,drawWorld):drawWorld();
         while(used){const auto& b=saved[--used];if(b.vertex)d->SetVertexShaderConstantF(b.reg,b.original,1);else d->SetPixelShaderConstantF(b.reg,b.original,1);}
+        if(harmonicOverride)d->SetVertexShaderConstantF(0,savedHarmonics,10);
         if(ps)ps->Release();
         if(vs)vs->Release();
         return result;

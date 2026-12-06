@@ -4,6 +4,7 @@
 namespace NativeGameFlow {
 inline const volatile uint32_t* state=nullptr;
 inline bool Gameplay(){return state&&*state==6;}
+inline uint32_t CurrentState(){return state?*state:0xffffffffu;}
 inline void Install(){
     auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));if(!base)return;
     auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);if(dos->e_magic!=IMAGE_DOS_SIGNATURE)return;

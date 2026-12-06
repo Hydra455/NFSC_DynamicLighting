@@ -84,7 +84,7 @@ public:
     HR(SetClipStatus,(const D3DCLIPSTATUS9* a),(a))
     HR(GetClipStatus,(D3DCLIPSTATUS9* a),(a))
     HR(GetTexture,(DWORD a,IDirect3DBaseTexture9** b),(a,b))
-    HR(SetTexture,(DWORD a,IDirect3DBaseTexture9* b),(a,b))
+    HRESULT STDMETHODCALLTYPE SetTexture(DWORD a,IDirect3DBaseTexture9* b) override {auto hr=real->SetTexture(a,b);if(SUCCEEDED(hr))daylight.OnTexture(a,b);return hr;}
     HR(GetTextureStageState,(DWORD a,D3DTEXTURESTAGESTATETYPE b,DWORD* c),(a,b,c))
     HR(SetTextureStageState,(DWORD a,D3DTEXTURESTAGESTATETYPE b,DWORD c),(a,b,c))
     HR(GetSamplerState,(DWORD a,D3DSAMPLERSTATETYPE b,DWORD* c),(a,b,c))

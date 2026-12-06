@@ -17,11 +17,12 @@ inline constexpr unsigned Capacity=32;
 inline std::array<Sample,Capacity> current{},previous{};
 inline unsigned count=0,previousCount=0,captured=0,added=0;
 inline bool enabled=true,installed=false;
+inline bool runtimeAllowed=true;
 inline float brakeGain=.65f,reverseGain=.85f,brakeRadius=5.f,reverseRadius=7.f;
 using Query=int (__cdecl*)(void*,const float*);
 inline Query original=nullptr;
 inline void Observe(const void* flare,const void* matrix,uint32_t hash,float strength,int reflection,int type){
-    if(!enabled||!installed||!flare||!matrix||reflection||type)return;
+    if(!runtimeAllowed||!enabled||!installed||!flare||!matrix||reflection||type)return;
     int kind=RearLightMath::Marker(hash);float a=RearLightMath::Activation(kind,strength);
     if(a<=0.f)return;
     float local[3],m[16],p[3];memcpy(local,static_cast<const BYTE*>(flare)+0x10,sizeof(local));memcpy(m,matrix,sizeof(m));
@@ -35,10 +36,10 @@ inline void Observe(const void* flare,const void* matrix,uint32_t hash,float str
     s.light.color=kind==3?0x00e8f4ffu:0x001010ffu;
     s.light.radius=kind==3?reverseRadius:brakeRadius;memcpy(s.light.pos,p,sizeof(p));++captured;
 }
-inline void Present(){previous=current;previousCount=enabled?count:0;count=0;}
+inline void Present(){previous=current;previousCount=runtimeAllowed&&enabled?count:0;count=0;}
 inline int __cdecl QueryLights(void* output,const float* pos){
     int n=original(output,pos);
-    if(!enabled||!output||!pos||n<0||n>=15||!previousCount)return n;
+    if(!runtimeAllowed||!enabled||!output||!pos||n<0||n>=15||!previousCount)return n;
     auto* bytes=static_cast<BYTE*>(output);
     // Leave all original candidates in their existing order and reserve native slots.
     int chosen[2]{-1,-1};float scores[2]{};

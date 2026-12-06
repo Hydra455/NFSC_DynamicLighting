@@ -21,9 +21,11 @@ inline HRESULT inlinePixelResult=0;
 inline std::string inlinePixelCompilerMessage;
 inline unsigned nativeCameraMaps=0,matrixCameraMaps=0;
 inline unsigned vehicleReceivers=0,vehicleViewRejected=0,vehicleViewSamples=0;
+inline unsigned matrixVehicleViews=0;
 inline unsigned movingCaptured=0,movingReplayed=0,movingRejected=0,movingTriangles=0;
 inline float lastMatrixEye[3]{},lastMapEye[3]{};
 inline std::wstring trackPath;
+inline bool matrixVehicleFallback=false;
 template<class T> void Release(T*& p){if(p){p->Release();p=nullptr;}}
 struct Options {
     bool enabled=false;
@@ -85,6 +87,7 @@ class Renderer {
     SolarLighting::Matrix vehicleInverseVP{};
     EnvironmentShadowMath::Vec vehicleEye{};
     unsigned vehicleViewAge=3;
+    bool vehicleViewFromMap=false;
     EnvironmentShadowMath::Vec camera{};
     IDirect3DSurface9* target=nullptr;
     IDirect3DTexture9* map=nullptr;
@@ -182,8 +185,10 @@ class Renderer {
                 cached=static_cast<unsigned>(tiles.size());tileBlocks=TrackShadowMesh::BuildBlocks(tiles);
                 sceneryUsed.assign(sceneryRows.size(),0);
                 for(const auto& t:tiles){recorded+=t.triangles;for(auto owner:t.owners)if(owner<sceneryUsed.size())sceneryUsed[owner]=1;}
-                try{std::ifstream debris(std::filesystem::path(trackPath).parent_path()/L"DebrisShadowMesh.bin",std::ios::binary);
-                    if(debris)DebrisShadowMesh::Load(debris,debrisModels,sceneryRows.size());}catch(...){debrisModels.clear();}
+                try{if(!sceneryRows.empty()){const std::filesystem::path trackFile(trackPath);
+                    const auto debrisName=trackFile.filename()==L"W2CWorldShadowMesh.bin"?L"W2CDebrisShadowMesh.bin":L"DebrisShadowMesh.bin";
+                    std::ifstream debris(trackFile.parent_path()/debrisName,std::ios::binary);
+                    if(debris)DebrisShadowMesh::Load(debris,debrisModels,sceneryRows.size());}}catch(...){debrisModels.clear();}
                 return true;
             }
         }catch(...){tiles.clear();}
@@ -277,7 +282,9 @@ return float4(0,0,0,lerp(lerp(a,b,fracUV.x),lerp(c,e,fracUV.x),fracUV.y)*Params.
         if(FAILED(d->GetVertexShaderConstantF(shape==SolarLighting::Shape::Vehicle?10:0,r.wvp,4)))return false;
         if(shape==SolarLighting::Shape::Vehicle){
             const auto* p=NativeFlares::primaryViewEye;
-            if(vehicleViewAge>=2||NativeFlares::primaryEyeAge>=3||EnvironmentShadowMath::DistanceSquared(vehicleEye,{p[0],p[1],p[2]})>100.f||
+            const bool nativeView=NativeFlares::primaryEyeAge<3&&EnvironmentShadowMath::DistanceSquared(vehicleEye,{p[0],p[1],p[2]})<=100.f;
+            const bool mapView=matrixVehicleFallback&&vehicleViewFromMap&&generated&&mapValid&&vehicleViewAge==0&&EnvironmentShadowMath::DistanceSquared(vehicleEye,camera)<=100.f;
+            if(vehicleViewAge>=2||(!nativeView&&!mapView)||
                !EnvironmentShadowMath::VehicleWorld(vehicleInverseVP,r.wvp,r.world)) {++vehicleViewRejected;return false;}
             const EnvironmentShadowMath::Vec position{r.world[3],r.world[7],r.world[11]};
             if(EnvironmentShadowMath::DistanceSquared(position,vehicleEye)>500.f*500.f){++vehicleViewRejected;return false;}
@@ -294,7 +301,7 @@ return float4(0,0,0,lerp(lerp(a,b,fracUV.x),lerp(c,e,fracUV.x),fracUV.y)*Params.
             if(SolarLighting::InverseFromWorld(r.wvp,r.world,candidate)&&EnvironmentShadowMath::PerspectiveCamera(candidate,eye)){
                 const auto* p=NativeFlares::primaryViewEye;
                 if(NativeFlares::primaryEyeAge<3&&EnvironmentShadowMath::DistanceSquared(eye,{p[0],p[1],p[2]})<100.f){
-                    vehicleInverseVP=candidate;vehicleEye=eye;vehicleViewAge=0;++vehicleViewSamples;
+                    vehicleInverseVP=candidate;vehicleEye=eye;vehicleViewAge=0;vehicleViewFromMap=false;++vehicleViewSamples;
                 }
             }
         }
@@ -328,6 +335,12 @@ return float4(0,0,0,lerp(lerp(a,b,fracUV.x),lerp(c,e,fracUV.x),fracUV.y)*Params.
         };
         if(NativeFlares::primaryEyeAge<3){const auto* p=NativeFlares::primaryViewEye;native=select({p[0],p[1],p[2]});}
         if(!native&&(!matrixValid||!select(matrixEye))){if(!matrixValid)++mapViewRejected;else ++mapEmpty;return false;}
+        // W2C may replace the native flare renderer, so its camera callback is unavailable.
+        // Use the same current-frame world-space camera that selected actual map geometry.
+        if(matrixVehicleFallback&&!native&&matrixValid){
+            vehicleInverseVP=inverseVP;vehicleEye=matrixEye;vehicleViewAge=0;vehicleViewFromMap=true;
+            ++vehicleViewSamples;++matrixVehicleViews;
+        }
         memcpy(lastMapEye,camera.data(),sizeof(lastMapEye));
         if(mapValid&&!movingBudget&&!movingTriangles&&!debrisBudget&&!lastDebrisTriangles&&mapBudget==options.triangles&&!memcmp(next,light,sizeof(light)))return true;
         mapValid=false;memcpy(light,next,sizeof(light));
@@ -476,7 +489,15 @@ public:
         for(auto& p:pixels){Release(p.original);Release(p.shader);}pixels.clear();
         ClearMoving(movingNow);ClearMoving(movingPrevious);movingNowTriangles=0;movingTriangles=0;
         debrisTracks.clear();debrisVertices.clear();lastDebrisTriangles=0;
-        selectedTiles.clear();vertexData.clear();attempted=generated=frameStarted=mapValid=false;textureSize=vertexCapacity=triangleCount=overlayDraws=overlayTriangles=mapAttempts=0;vehicleViewAge=3;
+        selectedTiles.clear();vertexData.clear();attempted=generated=frameStarted=mapValid=false;textureSize=vertexCapacity=triangleCount=overlayDraws=overlayTriangles=mapAttempts=0;vehicleViewAge=3;vehicleViewFromMap=false;
+    }
+    void UnloadTrack(){
+        Reset();
+        decltype(tiles){}.swap(tiles);decltype(tileBlocks){}.swap(tileBlocks);
+        decltype(sceneryRows){}.swap(sceneryRows);decltype(sceneryUsed){}.swap(sceneryUsed);
+        decltype(sceneryDisabled){}.swap(sceneryDisabled);decltype(debrisModels){}.swap(debrisModels);
+        decltype(vertexData){}.swap(vertexData);sceneryDirty=false;loadAttempted=false;
+        recorded=cached=selected=mapTriangles=0;NativeSceneryShadows::matched=NativeSceneryShadows::hidden=0;
     }
     void Present(){Release(target);ClearMoving(movingPrevious);movingPrevious.swap(movingNow);movingNowTriangles=0;generated=frameStarted=false;overlayDraws=overlayTriangles=mapAttempts=0;if(vehicleViewAge<3)++vehicleViewAge;}
     template<class Call,class Shaded> HRESULT Draw(IDirect3DDevice9* d,SolarLighting::Shape shape,D3DPRIMITIVETYPE type,UINT count,

@@ -106,13 +106,21 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID){
         std::wstring folder(path,length);
         folder.resize(folder.find_last_of(L"\\/")+1);
         CarbonLighting::iniPath=folder+L"NFSCDynamicLighting.ini";
-        EnvironmentShadows::trackPath=folder+L"WorldShadowMesh.bin";
+        const bool w2c=GetPrivateProfileIntW(L"EnvironmentShadows",L"MapProfile",0,CarbonLighting::iniPath.c_str())==1;
+        CarbonLighting::w2cProfile=w2c;
+        EnvironmentShadows::matrixVehicleFallback=w2c;
+        NativeRearLighting::runtimeAllowed=!w2c;
+        CarbonLighting::w2cInstallNative=GetPrivateProfileIntW(L"W2C",L"NativeHooks",1,CarbonLighting::iniPath.c_str())!=0;
+        CarbonLighting::w2cPassthrough=w2c&&GetPrivateProfileIntW(L"W2C",L"DiagnosticPassthrough",0,CarbonLighting::iniPath.c_str())!=0;
+        EnvironmentShadows::trackPath=folder+(w2c?L"W2CWorldShadowMesh.bin":L"WorldShadowMesh.bin");
         CarbonLighting::statusPath=folder+L"NFSCDynamicLighting.status.txt";
         CarbonLighting::diagnostic=GetPrivateProfileIntW(L"Timecycle",L"DiagnosticStatus",0,CarbonLighting::iniPath.c_str())!=0;
-        CarbonLighting::installed=Install();
-        if(CarbonLighting::installed){NativeFlares::Install();NativeSunShadows::Install();NativeWorldClock::Install();NativeGameFlow::Install();NativeStreetLighting::Install();NativeProjectedHeadlights::Install();
-            if(GetPrivateProfileIntW(L"Timecycle",L"GraphicsOption",1,CarbonLighting::iniPath.c_str()))
-                NativeTimeOption::Install(&CarbonLighting::ReadHour,&CarbonLighting::SaveHour);
+        if(!CarbonLighting::w2cPassthrough)CarbonLighting::installed=Install();
+        if(CarbonLighting::installed){NativeWorldClock::Install();NativeGameFlow::Install();
+            if(!w2c){NativeFlares::Install();NativeSunShadows::Install();NativeStreetLighting::Install();NativeProjectedHeadlights::Install();
+                if(GetPrivateProfileIntW(L"Timecycle",L"GraphicsOption",1,CarbonLighting::iniPath.c_str()))
+                    NativeTimeOption::Install(&CarbonLighting::ReadHour,&CarbonLighting::SaveHour);
+            }
         }
         CarbonLighting::WriteStatus();
     }
