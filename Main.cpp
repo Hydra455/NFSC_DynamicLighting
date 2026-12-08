@@ -6,6 +6,13 @@
 #include "DaylightRenderer.h"
 #include "DeviceForwarder.h"
 
+namespace {
+void InstallGraphicsTimeOption(){
+    if(GetPrivateProfileIntW(L"Timecycle",L"GraphicsOption",1,CarbonLighting::iniPath.c_str())!=0)
+        NativeTimeOption::Install(&CarbonLighting::ReadHour,&CarbonLighting::SaveHour);
+}
+}
+
 class Direct3DForwarder final : public IDirect3D9 {
     IDirect3D9* real;
     std::atomic<ULONG> refs{1};
@@ -36,6 +43,10 @@ public:
     HRESULT STDMETHODCALLTYPE CreateDevice(UINT a,D3DDEVTYPE b,HWND c,DWORD d,D3DPRESENT_PARAMETERS* e,IDirect3DDevice9** f) override{
         HRESULT hr=real->CreateDevice(a,b,c,d,e,f);
         if(SUCCEEDED(hr)&&f&&*f){
+            // W2C needs this before the front end can open Graphics, even
+            // while its world-rendering hooks are waiting for gameplay.
+            if(CarbonLighting::w2cProfile&&!NativeTimeOption::installed)
+                InstallGraphicsTimeOption();
             if(auto* wrapper=new(std::nothrow) DeviceForwarder(*f))*f=wrapper;
         }
         return hr;
@@ -118,8 +129,7 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID){
         if(!CarbonLighting::w2cPassthrough)CarbonLighting::installed=Install();
         if(CarbonLighting::installed){NativeWorldClock::Install();NativeGameFlow::Install();
             if(!w2c){NativeFlares::Install();NativeSunShadows::Install();NativeStreetLighting::Install();NativeProjectedHeadlights::Install();
-                if(GetPrivateProfileIntW(L"Timecycle",L"GraphicsOption",1,CarbonLighting::iniPath.c_str()))
-                    NativeTimeOption::Install(&CarbonLighting::ReadHour,&CarbonLighting::SaveHour);
+                InstallGraphicsTimeOption();
             }
         }
         CarbonLighting::WriteStatus();
